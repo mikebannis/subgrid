@@ -18,14 +18,16 @@ function loadTexture(url) {
 }
 
 async function loadRegionData(regionId) {
-  const [hrrr, dem, imageryTexture, pins, highways] = await Promise.all([
+  const [hrrr, dem, imageryTexture, pins, highways, wind] = await Promise.all([
     loadGrid(`/data/${regionId}/hrrr.json`),
     loadGrid(`/data/${regionId}/dem.json`),
     loadTexture(`/data/${regionId}/imagery.jpg`),
     loadGrid(`/data/${regionId}/pins.json`),
     loadGrid(`/data/${regionId}/highways.json`),
+    // wind.json is optional - not every region has forecast data yet
+    loadGrid(`/data/${regionId}/wind.json`).catch(() => null),
   ]);
-  return { hrrr, dem, imageryTexture, pins, highways };
+  return { hrrr, dem, imageryTexture, pins, highways, wind };
 }
 
 // grid.x/grid.y are 1D axes (flat-earth local-meters approx), grid.elev is [row][col],
@@ -194,6 +196,63 @@ function buildHighways(highways, exaggeration) {
   return { group, labels };
 }
 
+const WIND_SPEED_MAX_MS = 25; // m/s - speeds at/above this clamp to the hottest color/longest arrow
+
+function windColor(speedMs) {
+  const t = THREE.MathUtils.clamp(speedMs / WIND_SPEED_MAX_MS, 0, 1);
+  return new THREE.Color().setHSL(THREE.MathUtils.lerp(0.33, 0, t), 0.9, 0.5); // green -> red
+}
+
+// wind.altStepsFt is fixed MSL altitudes (like XCSkies' winds-aloft layers, not
+// AGL); wind.u/v are [hour][altStep][row][col] (null where that step fell
+// outside the data's MSL coverage for that cell/hour - see align.py's
+// wind_grid_to_json)
+function buildWindVanes(wind, exaggeration, hourIndex, activeLevels) {
+  const { width, height, x, y, altStepsFt } = wind;
+  const u = wind.u[hourIndex];
+  const v = wind.v[hourIndex];
+  const altMeters = altStepsFt.map((ft) => ft / FEET_PER_METER);
+
+  const entries = [];
+  for (const s of activeLevels) {
+    for (let r = 0; r < height; r++) {
+      for (let c = 0; c < width; c++) {
+        const uu = u[s][r][c];
+        const vv = v[s][r][c];
+        // exactly-calm cells have no direction to point in - a zero-length vector
+        // would make dir.normalize() below produce a NaN quaternion for this instance
+        if (uu === null || vv === null || (uu === 0 && vv === 0)) continue;
+        const sceneY = altMeters[s] * exaggeration;
+        entries.push({ x: x[c], y: sceneY, z: -y[r], u: uu, v: vv });
+      }
+    }
+  }
+
+  const geometry = new THREE.ConeGeometry(1, 1, 8); // unit cone, apex along +Y by default
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.6 });
+  const mesh = new THREE.InstancedMesh(geometry, material, Math.max(entries.length, 1));
+  mesh.count = entries.length;
+  mesh.renderOrder = 3;
+
+  const up = new THREE.Vector3(0, 1, 0);
+  const dir = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const m = new THREE.Matrix4();
+  entries.forEach((e, i) => {
+    const speed = Math.hypot(e.u, e.v);
+    // scene Z is -local_y (north), so "wind blows toward" in scene space is (u, 0, -v)
+    dir.set(e.u, 0, -e.v).normalize();
+    quat.setFromUnitVectors(up, dir);
+    const length = THREE.MathUtils.clamp(150 + speed * 40, 150, 900);
+    m.compose(new THREE.Vector3(e.x, e.y, e.z), quat, new THREE.Vector3(length * 0.18, length, length * 0.18));
+    mesh.setMatrixAt(i, m);
+    mesh.setColorAt(i, windColor(speed));
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  return mesh;
+}
+
 function buildPins(pins, exaggeration) {
   return pins.map((pin) => {
     const el = document.createElement("div");
@@ -230,6 +289,10 @@ async function main() {
   labelRenderer.domElement.style.top = "0";
   labelRenderer.domElement.style.left = "0";
   labelRenderer.domElement.style.pointerEvents = "none";
+  // CSS2DRenderer assigns each label its own z-index for depth sorting; without
+  // a z-index here (even just "0"), this container has no stacking context of
+  // its own, so those per-label values can escape and paint over #hud (z-index 10)
+  labelRenderer.domElement.style.zIndex = "1";
   document.body.appendChild(labelRenderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -249,13 +312,36 @@ async function main() {
   const exaggerationSlider = document.getElementById("exaggeration");
   const exaggerationValue = document.getElementById("exaggeration-value");
   const regionTitle = document.getElementById("region-title");
+  const windLevelsRow = document.getElementById("wind-levels-row");
+  const windLevelsContainer = document.getElementById("wind-levels");
+  const forecastHourSlider = document.getElementById("forecast-hour");
+  const forecastHourValue = document.getElementById("forecast-hour-value");
+  const forecastHourRow = document.getElementById("forecast-hour-row");
 
   // current region's raw data + live scene objects - reassigned on region switch
   // and on exaggeration change (disposeContent/buildContent below)
-  let hrrr, dem, imageryTexture, pins, highways;
-  let demMesh, hrrrMesh, hrrrEdges, hrrrLabels, hwyGroup, hwyLabels, pinObjects;
+  let hrrr, dem, imageryTexture, pins, highways, wind;
+  let demMesh, hrrrMesh, hrrrEdges, hrrrLabels, hwyGroup, hwyLabels, pinObjects, windMesh;
   let currentRegionId = null;
   let loadToken = 0; // guards against two overlapping switchRegion calls racing each other
+  let activeWindLevels = new Set(); // indices into wind.altStepsFt the user has toggled on
+
+  function disposeWind() {
+    if (!windMesh) return;
+    scene.remove(windMesh);
+    windMesh.geometry.dispose();
+    windMesh.material.dispose();
+    windMesh = null;
+  }
+
+  // wind gets its own dispose/build pair (rather than folding into buildContent)
+  // so the forecast-hour slider can swap just this layer without a full scene rebuild
+  function buildWind(exaggeration, hourIndex) {
+    disposeWind();
+    if (!wind) return;
+    windMesh = buildWindVanes(wind, exaggeration, hourIndex, activeWindLevels);
+    scene.add(windMesh);
+  }
 
   function disposeContent() {
     if (!demMesh) return;
@@ -270,6 +356,7 @@ async function main() {
     hwyGroup.children[0]?.material.dispose(); // every highway line shares one material
     // CSS2DObjects don't get their DOM element removed by scene.remove() - do it ourselves
     for (const label of [...hrrrLabels, ...hwyLabels, ...pinObjects]) label.element.remove();
+    disposeWind();
   }
 
   function buildContent(exaggeration) {
@@ -287,6 +374,56 @@ async function main() {
     for (const label of hwyLabels) label.visible = highwaysToggle.checked;
 
     scene.add(demMesh, hrrrMesh, hrrrEdges, hwyGroup, ...hrrrLabels, ...hwyLabels, ...pinObjects);
+    buildWind(exaggeration, parseInt(forecastHourSlider.value, 10));
+  }
+
+  // reflects activeWindLevels onto the button list's highlighting - called after
+  // every toggle instead of rebuilding the buttons themselves
+  function refreshWindLevelButtons() {
+    for (const btn of windLevelsContainer.querySelectorAll("[data-level-index]")) {
+      btn.classList.toggle("active", activeWindLevels.has(parseInt(btn.dataset.levelIndex, 10)));
+    }
+  }
+
+  // shows/hides the wind HUD controls for regions without forecast data, rebuilds
+  // the per-altitude toggle list for the newly-loaded region's altStepsFt (all on
+  // by default), and resets the forecast-hour slider's range to its hours
+  function updateWindControls() {
+    const hasWind = wind !== null;
+    windLevelsRow.style.display = hasWind ? "" : "none";
+    forecastHourRow.style.display = hasWind ? "" : "none";
+    windLevelsContainer.innerHTML = "";
+    if (!hasWind) return;
+
+    forecastHourSlider.max = String(wind.hours.length - 1);
+    forecastHourSlider.value = "0";
+    forecastHourValue.textContent = `+${wind.hours[0]}h`;
+
+    activeWindLevels = new Set(wind.altStepsFt.map((_, i) => i));
+
+    const noneBtn = document.createElement("button");
+    noneBtn.className = "wind-level-btn";
+    noneBtn.textContent = "None";
+    noneBtn.addEventListener("click", () => {
+      activeWindLevels.clear();
+      refreshWindLevelButtons();
+      buildWind(parseFloat(exaggerationSlider.value), parseInt(forecastHourSlider.value, 10));
+    });
+    windLevelsContainer.appendChild(noneBtn);
+
+    for (let i = 0; i < wind.altStepsFt.length; i++) {
+      const btn = document.createElement("button");
+      btn.className = "wind-level-btn active";
+      btn.textContent = `${wind.altStepsFt[i]} ft`;
+      btn.dataset.levelIndex = String(i);
+      btn.addEventListener("click", () => {
+        if (activeWindLevels.has(i)) activeWindLevels.delete(i);
+        else activeWindLevels.add(i);
+        refreshWindLevelButtons();
+        buildWind(parseFloat(exaggerationSlider.value), parseInt(forecastHourSlider.value, 10));
+      });
+      windLevelsContainer.appendChild(btn);
+    }
   }
 
   async function switchRegion(regionId) {
@@ -305,9 +442,10 @@ async function main() {
 
     disposeContent();
     const oldTexture = imageryTexture;
-    ({ hrrr, dem, imageryTexture, pins, highways } = data);
+    ({ hrrr, dem, imageryTexture, pins, highways, wind } = data);
     oldTexture?.dispose();
     currentRegionId = regionId;
+    updateWindControls();
     buildContent(parseFloat(exaggerationSlider.value));
 
     const label = manifest.find((r) => r.id === regionId)?.label ?? regionId;
@@ -353,6 +491,11 @@ async function main() {
     exaggerationValue.textContent = `${exaggeration}x`;
     disposeContent();
     buildContent(exaggeration);
+  });
+  forecastHourSlider.addEventListener("input", (e) => {
+    const hourIndex = parseInt(e.target.value, 10);
+    forecastHourValue.textContent = `+${wind.hours[hourIndex]}h`;
+    buildWind(parseFloat(exaggerationSlider.value), hourIndex);
   });
 
   window.addEventListener("resize", () => {
