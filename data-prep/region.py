@@ -28,6 +28,15 @@ REGIONS = {
         "bbox": {"lat_min": 39.47, "lat_max": 39.62, "lon_min": -106.20, "lon_max": -106.02},
         "pins": [],
     },
+    "pikes_peak_s16": {
+        "label": "Pikes Peak / Section 16, CO",
+        # Pikes Peak summit (14,115ft) to the Section 16 paragliding launch above Colorado
+        # Springs - ~2400m of relief, the most dramatic of any region here
+        "bbox": {"lat_min": 38.73, "lat_max": 38.95, "lon_min": -105.175, "lon_max": -104.83},
+        "pins": [
+            {"name": "Section 16", "lat": 38.8244, "lon": -104.897},
+        ],
+    },
 }
 
 ACTIVE = "golden"  # default if SUBGRID_REGION isn't set

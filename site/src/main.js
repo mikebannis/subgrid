@@ -323,6 +323,7 @@ async function main() {
   let hrrr, dem, imageryTexture, pins, highways, wind;
   let demMesh, hrrrMesh, hrrrEdges, hrrrLabels, hwyGroup, hwyLabels, pinObjects, windMesh;
   let currentRegionId = null;
+  let loadToken = 0; // guards against two overlapping switchRegion calls racing each other
   let activeWindLevels = new Set(); // indices into wind.altStepsFt the user has toggled on
 
   function disposeWind() {
@@ -346,9 +347,13 @@ async function main() {
     if (!demMesh) return;
     scene.remove(demMesh, hrrrMesh, hrrrEdges, hwyGroup, ...hrrrLabels, ...hwyLabels, ...pinObjects);
     demMesh.geometry.dispose();
+    demMesh.material.dispose();
     hrrrMesh.geometry.dispose();
+    hrrrMesh.material.dispose();
     hrrrEdges.geometry.dispose();
+    hrrrEdges.material.dispose();
     for (const line of hwyGroup.children) line.geometry.dispose();
+    hwyGroup.children[0]?.material.dispose(); // every highway line shares one material
     // CSS2DObjects don't get their DOM element removed by scene.remove() - do it ourselves
     for (const label of [...hrrrLabels, ...hwyLabels, ...pinObjects]) label.element.remove();
     disposeWind();
@@ -423,8 +428,22 @@ async function main() {
 
   async function switchRegion(regionId) {
     if (regionId === currentRegionId) return;
+    const myToken = ++loadToken;
+
+    let data;
+    try {
+      data = await loadRegionData(regionId);
+    } catch (err) {
+      console.error(`Failed to load region "${regionId}":`, err);
+      return; // current region's scene is untouched - nothing was disposed yet
+    }
+    // a newer switchRegion call started while this one was fetching - let it win instead
+    if (myToken !== loadToken) return;
+
     disposeContent();
-    ({ hrrr, dem, imageryTexture, pins, highways, wind } = await loadRegionData(regionId));
+    const oldTexture = imageryTexture;
+    ({ hrrr, dem, imageryTexture, pins, highways, wind } = data);
+    oldTexture?.dispose();
     currentRegionId = regionId;
     updateWindControls();
     buildContent(parseFloat(exaggerationSlider.value));
@@ -499,6 +518,9 @@ async function main() {
     labelRenderer.render(scene, camera);
   });
 
+  if (manifest.length === 0) {
+    throw new Error("regions.json is empty - no regions to display");
+  }
   const startRegion = manifest.some((r) => r.id === DEFAULT_REGION) ? DEFAULT_REGION : manifest[0].id;
   await switchRegion(startRegion);
 }
