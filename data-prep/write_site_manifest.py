@@ -12,6 +12,10 @@ from region import REGIONS
 
 SITE_DATA_DIR = Path(__file__).parent.parent / "site" / "public" / "data"
 
+# every file loadRegionData() fetches in main.js - all must exist or the region
+# fails to load at runtime (see main.js's switchRegion error handling)
+REQUIRED_FILES = ["dem.json", "hrrr.json", "pins.json", "highways.json", "imagery.jpg"]
+
 
 def main() -> None:
     ids = sys.argv[1:]
@@ -20,8 +24,9 @@ def main() -> None:
 
     manifest = []
     for region_id in ids:
-        if not (SITE_DATA_DIR / region_id / "dem.json").exists():
-            raise SystemExit(f"no data at site/public/data/{region_id}/ - copy it there first")
+        missing = [f for f in REQUIRED_FILES if not (SITE_DATA_DIR / region_id / f).exists()]
+        if missing:
+            raise SystemExit(f"site/public/data/{region_id}/ is missing {missing} - copy them there first")
         manifest.append({"id": region_id, "label": REGIONS[region_id]["label"]})
 
     (SITE_DATA_DIR / "regions.json").write_text(json.dumps(manifest, indent=2))
