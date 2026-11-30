@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // .tool_response.filePath // empty'); case \"$f\" in *data-prep/*.py) cd \"${CLAUDE_PROJECT_DIR:-$PWD}/data-prep\" || exit 0; uv run ruff format \"$f\" >/dev/null 2>&1; o1=$(uv run ruff check \"$f\" 2>&1); c1=$?; o2=$(uv run mypy \"$f\" 2>&1); c2=$?; if [ $c1 -ne 0 ] || [ $c2 -ne 0 ]; then jq -n --arg r \"$o1\n$o2\" '{\"decision\":\"block\",\"reason\":$r}'; fi ;; esac",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}
