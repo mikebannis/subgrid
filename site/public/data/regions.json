@@ -6,5 +6,9 @@
   {
     "id": "copper_frisco",
     "label": "Copper Mountain / Frisco, CO"
+  },
+  {
+    "id": "pikes_peak_s16",
+    "label": "Pikes Peak / Section 16, CO"
   }
 ]
