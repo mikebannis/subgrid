@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 from pyproj import Transformer
 
-from region import get_region
+from region import WIND_ALT_STEPS_FT, get_region
 
 OUT_DIR = Path(__file__).parent / "output"
 
@@ -23,6 +23,7 @@ REGION_NAME, BBOX, ORIGIN_LAT, ORIGIN_LON, PINS = get_region()
 SCALE = math.cos(math.radians(ORIGIN_LAT))  # Web Mercator -> true ground meters
 
 DEM_TARGET_SIZE = 400  # decimate DEM to roughly this many points per side
+FEET_TO_METERS = 0.3048
 
 to_webmerc = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
 
@@ -46,6 +47,66 @@ def grid_to_json(local_x: np.ndarray, local_y: np.ndarray, elev: np.ndarray) -> 
     }
 
 
+def wind_grid_to_json(local_x: np.ndarray, local_y: np.ndarray, wind: dict, terrain_elev: np.ndarray) -> dict:
+    """Interpolate isobaric wind onto fixed AGL altitude steps (WIND_ALT_STEPS_FT),
+    per cell/hour, then project to local meters like grid_to_json.
+
+    :param local_x: 1D local-meter x axis (same convention as grid_to_json)
+    :param local_y: 1D local-meter y axis
+    :param wind: hrrr_wind_subset.npz contents - hours (H,), levels (L, mb, unused
+        here), height (H,L,row,col) MSL meters, u/v (H,L,row,col) earth-relative m/s
+    :param terrain_elev: (row,col) HRRR model terrain height in meters (hrrr.json's
+        own elev) - AGL is computed against the model's own terrain, not the DEM,
+        so the interpolation stays internally consistent with where the model
+        thinks the ground is
+    :return: {width, height, x, y, altStepsFt, hours, u, v} - u/v are
+        [hour][altStep][row][col], with null where that step falls outside the
+        data's covered AGL range for that cell/hour (not extrapolated)
+    """
+    hours, height, u, v = wind["hours"], wind["height"], wind["u"], wind["v"]
+    n_hours, n_levels, n_rows, n_cols = u.shape
+    alt_steps_m = [ft * FEET_TO_METERS for ft in WIND_ALT_STEPS_FT]
+
+    u_out = np.full((n_hours, len(alt_steps_m), n_rows, n_cols), np.nan, dtype=np.float32)
+    v_out = np.full_like(u_out, np.nan)
+
+    for h in range(n_hours):
+        for r in range(n_rows):
+            for c in range(n_cols):
+                agl = height[h, :, r, c] - terrain_elev[r, c]
+                order = np.argsort(agl)
+                agl_sorted = agl[order]
+                valid = agl_sorted > 0  # below-ground levels (common at low pressure levels
+                # over high terrain) carry extrapolated/unphysical data - drop them
+                if valid.sum() < 2:
+                    continue
+                agl_valid = agl_sorted[valid]
+                u_valid = u[h][order, r, c][valid]
+                v_valid = v[h][order, r, c][valid]
+                lo, hi = agl_valid[0], agl_valid[-1]
+                for s, target in enumerate(alt_steps_m):
+                    if lo <= target <= hi:
+                        u_out[h, s, r, c] = np.interp(target, agl_valid, u_valid)
+                        v_out[h, s, r, c] = np.interp(target, agl_valid, v_valid)
+
+    def to_nested(arr: np.ndarray) -> list:
+        return [
+            [[None if np.isnan(x) else float(x) for x in row] for row in level]
+            for level in arr
+        ]
+
+    return {
+        "width": n_cols,
+        "height": n_rows,
+        "x": local_x.tolist(),
+        "y": local_y.tolist(),
+        "altStepsFt": WIND_ALT_STEPS_FT,
+        "hours": hours.tolist(),
+        "u": [to_nested(u_out[h]) for h in range(n_hours)],
+        "v": [to_nested(v_out[h]) for h in range(n_hours)],
+    }
+
+
 def main() -> None:
     print(f"region: {REGION_NAME} {BBOX}")
     hrrr = np.load(OUT_DIR / "hrrr_terrain_subset.npz")
@@ -59,6 +120,16 @@ def main() -> None:
         f"hrrr.json: {hrrr_out['width']}x{hrrr_out['height']} cells, "
         f"cell size ~{hrrr_out['cellSizeX']:.0f}x{hrrr_out['cellSizeY']:.0f}m"
     )
+
+    wind_path = OUT_DIR / "hrrr_wind_subset.npz"
+    if wind_path.exists():
+        wind = np.load(wind_path)
+        # same native HRRR grid/mask as the terrain subset above, so hx/hy apply directly
+        wind_out = wind_grid_to_json(hx[0, :], hy[:, 0], wind, hrrr["elev"].astype(np.float32))
+        (OUT_DIR / "wind.json").write_text(json.dumps(wind_out))
+        print(f"wind.json: {len(wind_out['hours'])} hours x {len(wind_out['altStepsFt'])} alt steps")
+    else:
+        print("no hrrr_wind_subset.npz found, skipping (run fetch_hrrr_wind.py first)")
 
     dem = np.load(OUT_DIR / "dem_subset.npz")
     step_r = max(1, dem["elev"].shape[0] // DEM_TARGET_SIZE)
