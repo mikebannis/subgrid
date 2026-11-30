@@ -208,14 +208,14 @@ function windColor(speedMs) {
 // wind's row/col grid is identical to hrrrTerrain's (same native-grid mask), so
 // hrrrTerrain.elev gives each cell's model-terrain MSL height to add the AGL
 // step onto, recovering the true MSL height to place the vane at
-function buildWindVanes(wind, hrrrTerrain, exaggeration, hourIndex) {
+function buildWindVanes(wind, hrrrTerrain, exaggeration, hourIndex, activeLevels) {
   const { width, height, x, y, altStepsFt } = wind;
   const u = wind.u[hourIndex];
   const v = wind.v[hourIndex];
   const altMeters = altStepsFt.map((ft) => ft / FEET_PER_METER);
 
   const entries = [];
-  for (let s = 0; s < altStepsFt.length; s++) {
+  for (const s of activeLevels) {
     for (let r = 0; r < height; r++) {
       for (let c = 0; c < width; c++) {
         const uu = u[s][r][c];
@@ -307,8 +307,8 @@ async function main() {
   const exaggerationSlider = document.getElementById("exaggeration");
   const exaggerationValue = document.getElementById("exaggeration-value");
   const regionTitle = document.getElementById("region-title");
-  const windToggle = document.getElementById("toggle-wind");
-  const windToggleRow = document.getElementById("wind-toggle-row");
+  const windLevelsRow = document.getElementById("wind-levels-row");
+  const windLevelsContainer = document.getElementById("wind-levels");
   const forecastHourSlider = document.getElementById("forecast-hour");
   const forecastHourValue = document.getElementById("forecast-hour-value");
   const forecastHourRow = document.getElementById("forecast-hour-row");
@@ -318,6 +318,7 @@ async function main() {
   let hrrr, dem, imageryTexture, pins, highways, wind;
   let demMesh, hrrrMesh, hrrrEdges, hrrrLabels, hwyGroup, hwyLabels, pinObjects, windMesh;
   let currentRegionId = null;
+  let activeWindLevels = new Set(); // indices into wind.altStepsFt the user has toggled on
 
   function disposeWind() {
     if (!windMesh) return;
@@ -331,8 +332,7 @@ async function main() {
   function buildWind(exaggeration, hourIndex) {
     disposeWind();
     if (!wind) return;
-    windMesh = buildWindVanes(wind, hrrr, exaggeration, hourIndex);
-    windMesh.visible = windToggle.checked;
+    windMesh = buildWindVanes(wind, hrrr, exaggeration, hourIndex, activeWindLevels);
     scene.add(windMesh);
   }
 
@@ -366,16 +366,52 @@ async function main() {
     buildWind(exaggeration, parseInt(forecastHourSlider.value, 10));
   }
 
-  // shows/hides the wind HUD controls for regions without forecast data, and
-  // resets the forecast-hour slider's range to the newly-loaded region's hours
+  // reflects activeWindLevels onto the button list's highlighting - called after
+  // every toggle instead of rebuilding the buttons themselves
+  function refreshWindLevelButtons() {
+    for (const btn of windLevelsContainer.querySelectorAll("[data-level-index]")) {
+      btn.classList.toggle("active", activeWindLevels.has(parseInt(btn.dataset.levelIndex, 10)));
+    }
+  }
+
+  // shows/hides the wind HUD controls for regions without forecast data, rebuilds
+  // the per-altitude toggle list for the newly-loaded region's altStepsFt (all on
+  // by default), and resets the forecast-hour slider's range to its hours
   function updateWindControls() {
     const hasWind = wind !== null;
-    windToggleRow.style.display = hasWind ? "" : "none";
+    windLevelsRow.style.display = hasWind ? "" : "none";
     forecastHourRow.style.display = hasWind ? "" : "none";
-    if (hasWind) {
-      forecastHourSlider.max = String(wind.hours.length - 1);
-      forecastHourSlider.value = "0";
-      forecastHourValue.textContent = `+${wind.hours[0]}h`;
+    windLevelsContainer.innerHTML = "";
+    if (!hasWind) return;
+
+    forecastHourSlider.max = String(wind.hours.length - 1);
+    forecastHourSlider.value = "0";
+    forecastHourValue.textContent = `+${wind.hours[0]}h`;
+
+    activeWindLevels = new Set(wind.altStepsFt.map((_, i) => i));
+
+    const noneBtn = document.createElement("button");
+    noneBtn.className = "wind-level-btn";
+    noneBtn.textContent = "None";
+    noneBtn.addEventListener("click", () => {
+      activeWindLevels.clear();
+      refreshWindLevelButtons();
+      buildWind(parseFloat(exaggerationSlider.value), parseInt(forecastHourSlider.value, 10));
+    });
+    windLevelsContainer.appendChild(noneBtn);
+
+    for (let i = 0; i < wind.altStepsFt.length; i++) {
+      const btn = document.createElement("button");
+      btn.className = "wind-level-btn active";
+      btn.textContent = `${wind.altStepsFt[i]} ft`;
+      btn.dataset.levelIndex = String(i);
+      btn.addEventListener("click", () => {
+        if (activeWindLevels.has(i)) activeWindLevels.delete(i);
+        else activeWindLevels.add(i);
+        refreshWindLevelButtons();
+        buildWind(parseFloat(exaggerationSlider.value), parseInt(forecastHourSlider.value, 10));
+      });
+      windLevelsContainer.appendChild(btn);
     }
   }
 
@@ -430,9 +466,6 @@ async function main() {
     exaggerationValue.textContent = `${exaggeration}x`;
     disposeContent();
     buildContent(exaggeration);
-  });
-  windToggle.addEventListener("change", (e) => {
-    if (windMesh) windMesh.visible = e.target.checked;
   });
   forecastHourSlider.addEventListener("input", (e) => {
     const hourIndex = parseInt(e.target.value, 10);

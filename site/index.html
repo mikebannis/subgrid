@@ -48,6 +48,14 @@
       }
       .region-btn:hover { background: rgba(255, 255, 255, 0.16); }
       .region-btn.active { background: #ffd400; color: #1a1a1a; border-color: #ffd400; font-weight: bold; }
+      #wind-levels { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; margin-bottom: 4px; }
+      .wind-level-btn {
+        display: block; width: 100%; font: 12px system-ui, sans-serif; color: #cfd8e3;
+        cursor: pointer; text-align: left; background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 4px; padding: 4px 10px;
+      }
+      .wind-level-btn:hover { background: rgba(255, 255, 255, 0.16); }
+      .wind-level-btn.active { background: #ffd400; color: #1a1a1a; border-color: #ffd400; font-weight: bold; }
     </style>
   </head>
   <body>
@@ -61,7 +69,10 @@
       <label><input type="checkbox" id="toggle-highways" checked /> Major highways</label>
       <label><input type="checkbox" id="toggle-elevations" checked /> Elevation labels</label>
       <label><input type="range" id="exaggeration" min="1" max="4" step="0.25" value="1.5" /> vertical exaggeration <span id="exaggeration-value">1.5x</span></label>
-      <label id="wind-toggle-row"><input type="checkbox" id="toggle-wind" checked /> Wind vanes</label>
+      <div id="wind-levels-row">
+        <strong>Wind vanes</strong>
+        <div id="wind-levels"></div>
+      </div>
       <label id="forecast-hour-row">Forecast hour <input type="range" id="forecast-hour" min="0" max="0" step="1" value="0" /> <span id="forecast-hour-value">+0h</span></label>
     </div>
     <div id="compass"><div id="compass-arrow">&#9650;</div>N</div>
