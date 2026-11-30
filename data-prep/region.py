@@ -1,14 +1,21 @@
-"""Single source of truth for which area the pipeline fetches/aligns.
+"""Single source of truth for which area(s) the pipeline fetches/aligns.
 
-Switch regions by changing ACTIVE below (or setting SUBGRID_REGION), then
-rerun fetch_hrrr_terrain.py / fetch_dem.py / fetch_imagery.py / align.py and
-copy data-prep/output/*.json + imagery.jpg into site/public/data/.
+To (re)generate one region: set SUBGRID_REGION (or change ACTIVE below), then
+rerun fetch_hrrr_terrain.py / fetch_dem.py / fetch_imagery.py / fetch_highways.py
+/ align.py and copy data-prep/output/*.json + imagery.jpg into
+site/public/data/<region id>/. Then run write_site_manifest.py so the site's
+region switcher knows that region exists.
+
+The site can host many regions at once (each in its own site/public/data/<id>/
+folder) and switch between them at runtime - this module only controls what
+a single data-prep run targets.
 """
 
 import os
 
 REGIONS = {
     "golden": {
+        "label": "Golden, CO",
         "bbox": {"lat_min": 39.64, "lat_max": 39.87, "lon_min": -105.37, "lon_max": -105.07},
         "pins": [
             {"name": "LO LZ", "lat": 39.74992603665513, "lon": -105.2306209586858},
@@ -16,6 +23,7 @@ REGIONS = {
         ],
     },
     "copper_frisco": {
+        "label": "Copper Mountain / Frisco, CO",
         # Copper Mountain + Frisco + the Tenmile Range between them, Lake Dillon to the east
         "bbox": {"lat_min": 39.47, "lat_max": 39.62, "lon_min": -106.20, "lon_max": -106.02},
         "pins": [],
@@ -35,3 +43,10 @@ def get_region(name: str | None = None) -> tuple[str, dict, float, float, list[d
     origin_lat = (bbox["lat_min"] + bbox["lat_max"]) / 2
     origin_lon = (bbox["lon_min"] + bbox["lon_max"]) / 2
     return name, bbox, origin_lat, origin_lon, cfg["pins"]
+
+
+def list_regions() -> list[dict]:
+    """:return: [{"id": ..., "label": ...}, ...] for every configured region, for
+    the site's region-switcher manifest.
+    """
+    return [{"id": name, "label": cfg["label"]} for name, cfg in REGIONS.items()]

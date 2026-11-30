@@ -40,12 +40,21 @@
         background: #ffd400; padding: 2px 5px; border-radius: 2px;
         border: 1px solid #1a1a1a; white-space: nowrap; pointer-events: none;
       }
+      #region-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .region-btn {
+        font: 12px system-ui, sans-serif; color: #cfd8e3; cursor: pointer;
+        background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 4px; padding: 5px 10px;
+      }
+      .region-btn:hover { background: rgba(255, 255, 255, 0.16); }
+      .region-btn.active { background: #ffd400; color: #1a1a1a; border-color: #ffd400; font-weight: bold; }
     </style>
   </head>
   <body>
     <div id="app"></div>
     <div id="hud">
-      <strong>Copper/Frisco, CO - HRRR terrain vs DEM</strong>
+      <strong id="region-title">HRRR terrain vs DEM</strong>
+      <div id="region-buttons"></div>
       <label><input type="checkbox" id="toggle-hrrr" checked /> HRRR model terrain (3km blocks)</label>
       <label>HRRR opacity <input type="range" id="opacity-hrrr" min="0" max="1" step="0.05" value="0.65" /></label>
       <label><input type="checkbox" id="toggle-imagery" checked /> Aerial imagery on DEM</label>

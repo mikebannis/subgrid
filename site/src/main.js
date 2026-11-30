@@ -3,10 +3,29 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 
 const EXAGGERATION_DEFAULT = 1.5;
+const DEFAULT_REGION = "golden";
 
 async function loadGrid(url) {
   const res = await fetch(url);
   return res.json();
+}
+
+function loadTexture(url) {
+  return new THREE.TextureLoader().loadAsync(url).then((tex) => {
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  });
+}
+
+async function loadRegionData(regionId) {
+  const [hrrr, dem, imageryTexture, pins, highways] = await Promise.all([
+    loadGrid(`/data/${regionId}/hrrr.json`),
+    loadGrid(`/data/${regionId}/dem.json`),
+    loadTexture(`/data/${regionId}/imagery.jpg`),
+    loadGrid(`/data/${regionId}/pins.json`),
+    loadGrid(`/data/${regionId}/highways.json`),
+  ]);
+  return { hrrr, dem, imageryTexture, pins, highways };
 }
 
 // grid.x/grid.y are 1D axes (flat-earth local-meters approx), grid.elev is [row][col],
@@ -175,21 +194,19 @@ function buildHighways(highways, exaggeration) {
   return { group, labels };
 }
 
-function loadTexture(url) {
-  return new THREE.TextureLoader().loadAsync(url).then((tex) => {
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+function buildPins(pins, exaggeration) {
+  return pins.map((pin) => {
+    const el = document.createElement("div");
+    el.className = "pin";
+    el.innerHTML = `<div class="pin-dot"></div><div class="pin-text">${pin.name}</div>`;
+    const obj = new CSS2DObject(el);
+    obj.position.set(pin.x, pin.elev * exaggeration, -pin.y);
+    return obj;
   });
 }
 
 async function main() {
-  const [hrrr, dem, imageryTexture, pins, highways] = await Promise.all([
-    loadGrid("/data/hrrr.json"),
-    loadGrid("/data/dem.json"),
-    loadTexture("/data/imagery.jpg"),
-    loadGrid("/data/pins.json"),
-    loadGrid("/data/highways.json"),
-  ]);
+  const manifest = await loadGrid("/data/regions.json");
 
   const app = document.getElementById("app");
   const scene = new THREE.Scene();
@@ -224,30 +241,74 @@ async function main() {
   sun.position.set(-5000, 8000, 4000);
   scene.add(sun);
 
-  const pinObjects = pins.map((pin) => {
-    const el = document.createElement("div");
-    el.className = "pin";
-    el.innerHTML = `<div class="pin-dot"></div><div class="pin-text">${pin.name}</div>`;
-    const obj = new CSS2DObject(el);
-    obj.position.set(pin.x, pin.elev * EXAGGERATION_DEFAULT, -pin.y);
-    scene.add(obj);
-    return { obj, elev: pin.elev };
-  });
-
+  const hrrrToggle = document.getElementById("toggle-hrrr");
   const hrrrOpacitySlider = document.getElementById("opacity-hrrr");
   const imageryToggle = document.getElementById("toggle-imagery");
+  const highwaysToggle = document.getElementById("toggle-highways");
   const elevationsToggle = document.getElementById("toggle-elevations");
+  const exaggerationSlider = document.getElementById("exaggeration");
+  const exaggerationValue = document.getElementById("exaggeration-value");
+  const regionTitle = document.getElementById("region-title");
 
-  // DEM is locked on at full opacity for now - no HUD controls for it
-  let demMesh = buildDemMesh(dem, EXAGGERATION_DEFAULT, 1, imageryToggle.checked ? imageryTexture : null);
-  let hrrrMesh = buildHrrrMesh(hrrr, EXAGGERATION_DEFAULT, parseFloat(hrrrOpacitySlider.value));
-  let hrrrEdges = buildHrrrEdges(hrrr, EXAGGERATION_DEFAULT, parseFloat(hrrrOpacitySlider.value));
-  let hrrrLabels = buildHrrrLabels(hrrr, EXAGGERATION_DEFAULT);
-  for (const label of hrrrLabels) label.visible = elevationsToggle.checked;
-  let { group: hwyGroup, labels: hwyLabels } = buildHighways(highways, EXAGGERATION_DEFAULT);
-  scene.add(demMesh, hrrrMesh, hrrrEdges, hwyGroup, ...hrrrLabels, ...hwyLabels);
+  // current region's raw data + live scene objects - reassigned on region switch
+  // and on exaggeration change (disposeContent/buildContent below)
+  let hrrr, dem, imageryTexture, pins, highways;
+  let demMesh, hrrrMesh, hrrrEdges, hrrrLabels, hwyGroup, hwyLabels, pinObjects;
+  let currentRegionId = null;
 
-  document.getElementById("toggle-hrrr").addEventListener("change", (e) => {
+  function disposeContent() {
+    if (!demMesh) return;
+    scene.remove(demMesh, hrrrMesh, hrrrEdges, hwyGroup, ...hrrrLabels, ...hwyLabels, ...pinObjects);
+    demMesh.geometry.dispose();
+    hrrrMesh.geometry.dispose();
+    hrrrEdges.geometry.dispose();
+    for (const line of hwyGroup.children) line.geometry.dispose();
+    // CSS2DObjects don't get their DOM element removed by scene.remove() - do it ourselves
+    for (const label of [...hrrrLabels, ...hwyLabels, ...pinObjects]) label.element.remove();
+  }
+
+  function buildContent(exaggeration) {
+    demMesh = buildDemMesh(dem, exaggeration, 1, imageryToggle.checked ? imageryTexture : null);
+    hrrrMesh = buildHrrrMesh(hrrr, exaggeration, parseFloat(hrrrOpacitySlider.value));
+    hrrrEdges = buildHrrrEdges(hrrr, exaggeration, parseFloat(hrrrOpacitySlider.value));
+    hrrrLabels = buildHrrrLabels(hrrr, exaggeration);
+    ({ group: hwyGroup, labels: hwyLabels } = buildHighways(highways, exaggeration));
+    pinObjects = buildPins(pins, exaggeration);
+
+    hrrrMesh.visible = hrrrToggle.checked;
+    hrrrEdges.visible = hrrrToggle.checked;
+    for (const label of hrrrLabels) label.visible = elevationsToggle.checked;
+    hwyGroup.visible = highwaysToggle.checked;
+    for (const label of hwyLabels) label.visible = highwaysToggle.checked;
+
+    scene.add(demMesh, hrrrMesh, hrrrEdges, hwyGroup, ...hrrrLabels, ...hwyLabels, ...pinObjects);
+  }
+
+  async function switchRegion(regionId) {
+    if (regionId === currentRegionId) return;
+    disposeContent();
+    ({ hrrr, dem, imageryTexture, pins, highways } = await loadRegionData(regionId));
+    currentRegionId = regionId;
+    buildContent(parseFloat(exaggerationSlider.value));
+
+    const label = manifest.find((r) => r.id === regionId)?.label ?? regionId;
+    regionTitle.textContent = `${label} - HRRR terrain vs DEM`;
+    for (const btn of document.querySelectorAll(".region-btn")) {
+      btn.classList.toggle("active", btn.dataset.regionId === regionId);
+    }
+  }
+
+  const buttonsContainer = document.getElementById("region-buttons");
+  for (const region of manifest) {
+    const btn = document.createElement("button");
+    btn.className = "region-btn";
+    btn.textContent = region.label;
+    btn.dataset.regionId = region.id;
+    btn.addEventListener("click", () => switchRegion(region.id));
+    buttonsContainer.appendChild(btn);
+  }
+
+  hrrrToggle.addEventListener("change", (e) => {
     hrrrMesh.visible = e.target.checked;
     hrrrEdges.visible = e.target.checked;
   });
@@ -259,7 +320,7 @@ async function main() {
   elevationsToggle.addEventListener("change", (e) => {
     for (const label of hrrrLabels) label.visible = e.target.checked;
   });
-  document.getElementById("toggle-highways").addEventListener("change", (e) => {
+  highwaysToggle.addEventListener("change", (e) => {
     hwyGroup.visible = e.target.checked;
     for (const label of hwyLabels) label.visible = e.target.checked;
   });
@@ -268,31 +329,11 @@ async function main() {
     demMesh.material.color.set(e.target.checked ? 0xffffff : 0x8fb8d8);
     demMesh.material.needsUpdate = true;
   });
-  const exaggerationValue = document.getElementById("exaggeration-value");
-  document.getElementById("exaggeration").addEventListener("input", (e) => {
+  exaggerationSlider.addEventListener("input", (e) => {
     const exaggeration = parseFloat(e.target.value);
     exaggerationValue.textContent = `${exaggeration}x`;
-    const hrrrVisible = hrrrMesh.visible;
-    const hwyVisible = hwyGroup.visible;
-    scene.remove(demMesh, hrrrMesh, hrrrEdges, hwyGroup, ...hrrrLabels, ...hwyLabels);
-    demMesh.geometry.dispose();
-    hrrrMesh.geometry.dispose();
-    hrrrEdges.geometry.dispose();
-    for (const line of hwyGroup.children) line.geometry.dispose();
-    demMesh = buildDemMesh(dem, exaggeration, 1, imageryToggle.checked ? imageryTexture : null);
-    hrrrMesh = buildHrrrMesh(hrrr, exaggeration, parseFloat(hrrrOpacitySlider.value));
-    hrrrEdges = buildHrrrEdges(hrrr, exaggeration, parseFloat(hrrrOpacitySlider.value));
-    hrrrLabels = buildHrrrLabels(hrrr, exaggeration);
-    ({ group: hwyGroup, labels: hwyLabels } = buildHighways(highways, exaggeration));
-    hrrrMesh.visible = hrrrVisible;
-    hrrrEdges.visible = hrrrVisible;
-    for (const label of hrrrLabels) label.visible = elevationsToggle.checked;
-    hwyGroup.visible = hwyVisible;
-    for (const label of hwyLabels) label.visible = hwyVisible;
-    scene.add(demMesh, hrrrMesh, hrrrEdges, hwyGroup, ...hrrrLabels, ...hwyLabels);
-    for (const { obj, elev } of pinObjects) {
-      obj.position.y = elev * exaggeration;
-    }
+    disposeContent();
+    buildContent(exaggeration);
   });
 
   window.addEventListener("resize", () => {
@@ -314,6 +355,9 @@ async function main() {
     renderer.render(scene, camera);
     labelRenderer.render(scene, camera);
   });
+
+  const startRegion = manifest.some((r) => r.id === DEFAULT_REGION) ? DEFAULT_REGION : manifest[0].id;
+  await switchRegion(startRegion);
 }
 
 main();
