@@ -48,20 +48,21 @@ def grid_to_json(local_x: np.ndarray, local_y: np.ndarray, elev: np.ndarray) -> 
 
 
 def wind_grid_to_json(local_x: np.ndarray, local_y: np.ndarray, wind: dict, terrain_elev: np.ndarray) -> dict:
-    """Interpolate isobaric wind onto fixed AGL altitude steps (WIND_ALT_STEPS_FT),
-    per cell/hour, then project to local meters like grid_to_json.
+    """Interpolate isobaric wind onto fixed MSL altitude steps (WIND_ALT_STEPS_FT,
+    like XCSkies' winds-aloft layers - absolute height, not AGL), per cell/hour,
+    then project to local meters like grid_to_json.
 
     :param local_x: 1D local-meter x axis (same convention as grid_to_json)
     :param local_y: 1D local-meter y axis
     :param wind: hrrr_wind_subset.npz contents - hours (H,), levels (L, mb, unused
         here), height (H,L,row,col) MSL meters, u/v (H,L,row,col) earth-relative m/s
     :param terrain_elev: (row,col) HRRR model terrain height in meters (hrrr.json's
-        own elev) - AGL is computed against the model's own terrain, not the DEM,
-        so the interpolation stays internally consistent with where the model
-        thinks the ground is
+        own elev) - used only to drop below-ground levels (common at low pressure
+        levels over high terrain, which carry extrapolated/unphysical data), not
+        to offset the altitude steps themselves
     :return: {width, height, x, y, altStepsFt, hours, u, v} - u/v are
         [hour][altStep][row][col], with null where that step falls outside the
-        data's covered AGL range for that cell/hour (not extrapolated)
+        data's covered MSL range for that cell/hour (not extrapolated)
     """
     hours, height, u, v = wind["hours"], wind["height"], wind["u"], wind["v"]
     n_hours, n_levels, n_rows, n_cols = u.shape
@@ -73,21 +74,21 @@ def wind_grid_to_json(local_x: np.ndarray, local_y: np.ndarray, wind: dict, terr
     for h in range(n_hours):
         for r in range(n_rows):
             for c in range(n_cols):
-                agl = height[h, :, r, c] - terrain_elev[r, c]
-                order = np.argsort(agl)
-                agl_sorted = agl[order]
-                valid = agl_sorted > 0  # below-ground levels (common at low pressure levels
-                # over high terrain) carry extrapolated/unphysical data - drop them
+                h_col = height[h, :, r, c]
+                order = np.argsort(h_col)
+                h_sorted = h_col[order]
+                valid = h_sorted > terrain_elev[r, c]  # below-ground levels carry
+                # extrapolated/unphysical data over high terrain - drop them
                 if valid.sum() < 2:
                     continue
-                agl_valid = agl_sorted[valid]
+                h_valid = h_sorted[valid]
                 u_valid = u[h][order, r, c][valid]
                 v_valid = v[h][order, r, c][valid]
-                lo, hi = agl_valid[0], agl_valid[-1]
+                lo, hi = h_valid[0], h_valid[-1]
                 for s, target in enumerate(alt_steps_m):
                     if lo <= target <= hi:
-                        u_out[h, s, r, c] = np.interp(target, agl_valid, u_valid)
-                        v_out[h, s, r, c] = np.interp(target, agl_valid, v_valid)
+                        u_out[h, s, r, c] = np.interp(target, h_valid, u_valid)
+                        v_out[h, s, r, c] = np.interp(target, h_valid, v_valid)
 
     def to_nested(arr: np.ndarray) -> list:
         return [

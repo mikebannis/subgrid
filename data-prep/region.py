@@ -34,8 +34,8 @@ ACTIVE = "golden"  # default if SUBGRID_REGION isn't set
 
 # Wind forecast config - shared across all regions (not per-region, since they
 # describe the model/pipeline, not the area), used by fetch_hrrr_wind.py/align.py.
-PRESSURE_LEVELS_HPA = [1000, 925, 850, 800, 750, 700, 650, 600]  # isobaric levels to fetch
-WIND_ALT_STEPS_FT = [2000, 4000, 6000, 8000]  # fixed AGL steps wind is interpolated onto
+PRESSURE_LEVELS_HPA = [1000, 925, 850, 800, 750, 700, 650, 600, 550, 500]  # isobaric levels to fetch
+WIND_ALT_STEPS_FT = [6000, 8000, 10000, 12000, 14000, 16000]  # fixed MSL steps (like XCSkies), not AGL
 FORECAST_HOURS = range(0, 19)  # hourly f00-f18 from one model run
 
 

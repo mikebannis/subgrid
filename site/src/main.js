@@ -203,12 +203,11 @@ function windColor(speedMs) {
   return new THREE.Color().setHSL(THREE.MathUtils.lerp(0.33, 0, t), 0.9, 0.5); // green -> red
 }
 
-// wind.altStepsFt/u/v are [hour][altStep][row][col] (null where that step fell outside
-// the data's AGL coverage for that cell/hour - see align.py's wind_grid_to_json);
-// wind's row/col grid is identical to hrrrTerrain's (same native-grid mask), so
-// hrrrTerrain.elev gives each cell's model-terrain MSL height to add the AGL
-// step onto, recovering the true MSL height to place the vane at
-function buildWindVanes(wind, hrrrTerrain, exaggeration, hourIndex, activeLevels) {
+// wind.altStepsFt is fixed MSL altitudes (like XCSkies' winds-aloft layers, not
+// AGL); wind.u/v are [hour][altStep][row][col] (null where that step fell
+// outside the data's MSL coverage for that cell/hour - see align.py's
+// wind_grid_to_json)
+function buildWindVanes(wind, exaggeration, hourIndex, activeLevels) {
   const { width, height, x, y, altStepsFt } = wind;
   const u = wind.u[hourIndex];
   const v = wind.v[hourIndex];
@@ -221,7 +220,7 @@ function buildWindVanes(wind, hrrrTerrain, exaggeration, hourIndex, activeLevels
         const uu = u[s][r][c];
         const vv = v[s][r][c];
         if (uu === null || vv === null) continue;
-        const sceneY = (hrrrTerrain.elev[r][c] + altMeters[s]) * exaggeration;
+        const sceneY = altMeters[s] * exaggeration;
         entries.push({ x: x[c], y: sceneY, z: -y[r], u: uu, v: vv });
       }
     }
@@ -288,6 +287,10 @@ async function main() {
   labelRenderer.domElement.style.top = "0";
   labelRenderer.domElement.style.left = "0";
   labelRenderer.domElement.style.pointerEvents = "none";
+  // CSS2DRenderer assigns each label its own z-index for depth sorting; without
+  // a z-index here (even just "0"), this container has no stacking context of
+  // its own, so those per-label values can escape and paint over #hud (z-index 10)
+  labelRenderer.domElement.style.zIndex = "1";
   document.body.appendChild(labelRenderer.domElement);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -332,7 +335,7 @@ async function main() {
   function buildWind(exaggeration, hourIndex) {
     disposeWind();
     if (!wind) return;
-    windMesh = buildWindVanes(wind, hrrr, exaggeration, hourIndex, activeWindLevels);
+    windMesh = buildWindVanes(wind, exaggeration, hourIndex, activeWindLevels);
     scene.add(windMesh);
   }
 
