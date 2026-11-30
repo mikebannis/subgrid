@@ -20,7 +20,8 @@ OUT_DIR.mkdir(exist_ok=True)
 TILE_URL = "https://s3.amazonaws.com/elevation-tiles-prod/geotiff/{z}/{x}/{y}.tif"
 ZOOM = 13
 
-REGION_NAME, BBOX, _, _, _ = get_region()
+_region = get_region()
+REGION_NAME, BBOX = _region.name, _region.bbox
 
 
 def deg2num(lat: float, lon: float, zoom: int) -> tuple[int, int]:
@@ -64,6 +65,7 @@ def main() -> None:
             print(f"fetched tile z{ZOOM}/{x}/{y} ({len(resp.content)} bytes)")
 
     n_cols, n_rows = x1 - x0 + 1, y1 - y0 + 1
+    assert tile_px is not None  # set on the first tile fetched above
     mosaic = np.zeros((n_rows * tile_px[0], n_cols * tile_px[1]), dtype=np.float32)
     for (x, y), arr in tiles.items():
         r0 = (y - y0) * tile_px[0]
@@ -96,8 +98,12 @@ def main() -> None:
 
     # build lon/lat for every pixel center so downstream alignment can share one method with HRRR
     crop_transform = rasterio.Affine(
-        transform.a, transform.b, transform.c + col0 * transform.a,
-        transform.d, transform.e, transform.f + row0 * transform.e,
+        transform.a,
+        transform.b,
+        transform.c + col0 * transform.a,
+        transform.d,
+        transform.e,
+        transform.f + row0 * transform.e,
     )
     rows, cols = np.indices(cropped.shape)
     xs, ys = crop_transform * (cols + 0.5, rows + 0.5)

@@ -20,13 +20,17 @@ REQUIRED_FILES = ["dem.json", "hrrr.json", "pins.json", "highways.json", "imager
 def main() -> None:
     ids = sys.argv[1:]
     if not ids:
-        raise SystemExit("usage: uv run python write_site_manifest.py <region-id> [<region-id> ...]")
+        raise SystemExit(
+            "usage: uv run python write_site_manifest.py <region-id> [<region-id> ...]"
+        )
 
     manifest = []
     for region_id in ids:
         missing = [f for f in REQUIRED_FILES if not (SITE_DATA_DIR / region_id / f).exists()]
         if missing:
-            raise SystemExit(f"site/public/data/{region_id}/ is missing {missing} - copy them there first")
+            raise SystemExit(
+                f"site/public/data/{region_id}/ is missing {missing} - copy them there first"
+            )
         manifest.append({"id": region_id, "label": REGIONS[region_id]["label"]})
 
     (SITE_DATA_DIR / "regions.json").write_text(json.dumps(manifest, indent=2))

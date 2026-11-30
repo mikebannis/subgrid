@@ -23,12 +23,15 @@ from region import FORECAST_HOURS, PRESSURE_LEVELS_HPA, get_region
 OUT_DIR = Path(__file__).parent / "output"
 OUT_DIR.mkdir(exist_ok=True)
 
-REGION_NAME, BBOX, _, _, _ = get_region()
+_region = get_region()
+REGION_NAME, BBOX = _region.name, _region.bbox
 
 SEARCH_PATTERN = r":(UGRD|VGRD|HGT):(" + "|".join(str(p) for p in PRESSURE_LEVELS_HPA) + r") mb:"
 
 
-def rotate_grid_to_earth(u_grid: np.ndarray, v_grid: np.ndarray, lon: np.ndarray, attrs: dict) -> tuple[np.ndarray, np.ndarray]:
+def rotate_grid_to_earth(
+    u_grid: np.ndarray, v_grid: np.ndarray, lon: np.ndarray, attrs: dict
+) -> tuple[np.ndarray, np.ndarray]:
     """:param u_grid: grid-relative u component, any shape broadcastable with lon
     :param v_grid: grid-relative v component, same shape as u_grid
     :param lon: longitude (degrees east) at each point, broadcastable with u_grid/v_grid
@@ -86,13 +89,16 @@ def main() -> None:
             c0, c1 = cols.min(), cols.max() + 1
             sub_lat = lat[r0:r1, c0:c1]
             sub_lon = lon[r0:r1, c0:c1]
-            # levels sorted high-to-low pressure as fetched; keep that order, align.py sorts by height instead
+            # levels sorted high-to-low pressure as fetched; keep that order,
+            # align.py sorts by height instead
             levels = ds.isobaricInhPa.values.copy()
 
         u_grid = ds.u.values[:, r0:r1, c0:c1]
         v_grid = ds.v.values[:, r0:r1, c0:c1]
         height = ds.gh.values[:, r0:r1, c0:c1]
-        u_earth, v_earth = rotate_grid_to_earth(u_grid, v_grid, sub_lon[np.newaxis, :, :], ds.u.attrs)
+        u_earth, v_earth = rotate_grid_to_earth(
+            u_grid, v_grid, sub_lon[np.newaxis, :, :], ds.u.attrs
+        )
 
         all_u.append(u_earth.astype(np.float32))
         all_v.append(v_earth.astype(np.float32))
@@ -109,7 +115,10 @@ def main() -> None:
         v=np.stack(all_v),
         height=np.stack(all_height),
     )
-    print(f"wrote {OUT_DIR / 'hrrr_wind_subset.npz'}: {len(hours_fetched)} hours x {len(levels)} levels x {sub_lat.shape}")
+    print(
+        f"wrote {OUT_DIR / 'hrrr_wind_subset.npz'}: {len(hours_fetched)} hours "
+        f"x {len(levels)} levels x {sub_lat.shape}"
+    )
 
 
 if __name__ == "__main__":

@@ -19,7 +19,8 @@ TILE_URL = "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery
 ZOOM = 13
 TILE_PX = 256
 
-REGION_NAME, BBOX, _, _, _ = get_region()
+_region = get_region()
+REGION_NAME, BBOX = _region.name, _region.bbox
 
 
 def deg2num(lat: float, lon: float, zoom: int) -> tuple[int, int]:

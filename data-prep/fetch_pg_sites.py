@@ -18,20 +18,17 @@ API_URL = "https://www.paraglidingearth.com/api/geojson/getBoundingBoxSites.php"
 
 
 def main() -> None:
-    region_name, bbox, _, _, _ = get_region()
-    print(f"region: {region_name} {bbox}")
+    region = get_region()
+    print(f"region: {region.name} {region.bbox}")
 
-    resp = requests.get(
-        API_URL,
-        params={
-            "north": bbox["lat_max"],
-            "south": bbox["lat_min"],
-            "east": bbox["lon_max"],
-            "west": bbox["lon_min"],
-            "style": "detailled",
-        },
-        timeout=30,
-    )
+    params: dict[str, str | float] = {
+        "north": region.bbox["lat_max"],
+        "south": region.bbox["lat_min"],
+        "east": region.bbox["lon_max"],
+        "west": region.bbox["lon_min"],
+        "style": "detailled",
+    }
+    resp = requests.get(API_URL, params=params, timeout=30)
     resp.raise_for_status()
     data = resp.json()
 

@@ -19,7 +19,14 @@ from region import WIND_ALT_STEPS_FT, get_region
 
 OUT_DIR = Path(__file__).parent / "output"
 
-REGION_NAME, BBOX, ORIGIN_LAT, ORIGIN_LON, PINS = get_region()
+_region = get_region()
+REGION_NAME, BBOX, ORIGIN_LAT, ORIGIN_LON, PINS = (
+    _region.name,
+    _region.bbox,
+    _region.origin_lat,
+    _region.origin_lon,
+    _region.pins,
+)
 SCALE = math.cos(math.radians(ORIGIN_LAT))  # Web Mercator -> true ground meters
 
 DEM_TARGET_SIZE = 400  # decimate DEM to roughly this many points per side
@@ -47,7 +54,9 @@ def grid_to_json(local_x: np.ndarray, local_y: np.ndarray, elev: np.ndarray) -> 
     }
 
 
-def wind_grid_to_json(local_x: np.ndarray, local_y: np.ndarray, wind: dict, terrain_elev: np.ndarray) -> dict:
+def wind_grid_to_json(
+    local_x: np.ndarray, local_y: np.ndarray, wind: dict, terrain_elev: np.ndarray
+) -> dict:
     """Interpolate isobaric wind onto fixed MSL altitude steps (WIND_ALT_STEPS_FT,
     like XCSkies' winds-aloft layers - absolute height, not AGL), per cell/hour,
     then project to local meters like grid_to_json.
@@ -92,8 +101,7 @@ def wind_grid_to_json(local_x: np.ndarray, local_y: np.ndarray, wind: dict, terr
 
     def to_nested(arr: np.ndarray) -> list:
         return [
-            [[None if np.isnan(x) else float(x) for x in row] for row in level]
-            for level in arr
+            [[None if np.isnan(x) else float(x) for x in row] for row in level] for level in arr
         ]
 
     return {
@@ -128,7 +136,9 @@ def main() -> None:
         # same native HRRR grid/mask as the terrain subset above, so hx/hy apply directly
         wind_out = wind_grid_to_json(hx[0, :], hy[:, 0], wind, hrrr["elev"].astype(np.float32))
         (OUT_DIR / "wind.json").write_text(json.dumps(wind_out))
-        print(f"wind.json: {len(wind_out['hours'])} hours x {len(wind_out['altStepsFt'])} alt steps")
+        print(
+            f"wind.json: {len(wind_out['hours'])} hours x {len(wind_out['altStepsFt'])} alt steps"
+        )
     else:
         print("no hrrr_wind_subset.npz found, skipping (run fetch_hrrr_wind.py first)")
 
@@ -141,10 +151,17 @@ def main() -> None:
     dx, dy = lonlat_to_local(dem_lon, dem_lat)
     dem_out = grid_to_json(dx, dy, dem_elev.astype(np.float32))
     # UV coords into imagery.jpg, which fetch_imagery.py crops to exactly BBOX
-    dem_out["u"] = ((dem_lon[0, :] - BBOX["lon_min"]) / (BBOX["lon_max"] - BBOX["lon_min"])).tolist()
-    dem_out["v"] = ((dem_lat[:, 0] - BBOX["lat_min"]) / (BBOX["lat_max"] - BBOX["lat_min"])).tolist()
+    dem_out["u"] = (
+        (dem_lon[0, :] - BBOX["lon_min"]) / (BBOX["lon_max"] - BBOX["lon_min"])
+    ).tolist()
+    dem_out["v"] = (
+        (dem_lat[:, 0] - BBOX["lat_min"]) / (BBOX["lat_max"] - BBOX["lat_min"])
+    ).tolist()
     (OUT_DIR / "dem.json").write_text(json.dumps(dem_out))
-    print(f"dem.json: {dem_out['width']}x{dem_out['height']} points (decimated from {dem['elev'].shape})")
+    print(
+        f"dem.json: {dem_out['width']}x{dem_out['height']} points "
+        f"(decimated from {dem['elev'].shape})"
+    )
 
     dem_lon_1d, dem_lat_1d = dem_lon[0, :], dem_lat[:, 0]
 
@@ -180,7 +197,7 @@ def main() -> None:
                 "label": way["label"],
                 "x": wx.tolist(),
                 "y": wy.tolist(),
-                "elev": [sample_elev(lat, lon) for lat, lon in zip(lats, lons)],
+                "elev": [sample_elev(lat, lon) for lat, lon in zip(lats, lons, strict=True)],
             }
             ways_out.append(way_entry)
             by_label.setdefault(way["label"], []).append(way_entry)

@@ -12,8 +12,16 @@ a single data-prep run targets.
 """
 
 import os
+from typing import Any, NamedTuple, TypedDict
 
-REGIONS = {
+
+class RegionConfig(TypedDict):
+    label: str
+    bbox: dict[str, float]
+    pins: list[dict[str, Any]]
+
+
+REGIONS: dict[str, RegionConfig] = {
     "golden": {
         "label": "Golden, CO",
         "bbox": {"lat_min": 39.64, "lat_max": 39.87, "lon_min": -105.37, "lon_max": -105.07},
@@ -43,21 +51,47 @@ ACTIVE = "golden"  # default if SUBGRID_REGION isn't set
 
 # Wind forecast config - shared across all regions (not per-region, since they
 # describe the model/pipeline, not the area), used by fetch_hrrr_wind.py/align.py.
-PRESSURE_LEVELS_HPA = [1000, 925, 850, 800, 750, 700, 650, 600, 550, 500]  # isobaric levels to fetch
-WIND_ALT_STEPS_FT = [6000, 8000, 10000, 12000, 14000, 16000]  # fixed MSL steps (like XCSkies), not AGL
+PRESSURE_LEVELS_HPA = [
+    1000,
+    925,
+    850,
+    800,
+    750,
+    700,
+    650,
+    600,
+    550,
+    500,
+]  # isobaric levels to fetch
+WIND_ALT_STEPS_FT = [
+    6000,
+    8000,
+    10000,
+    12000,
+    14000,
+    16000,
+]  # fixed MSL steps (like XCSkies), not AGL
 FORECAST_HOURS = range(0, 19)  # hourly f00-f18 from one model run
 
 
-def get_region(name: str | None = None) -> tuple[str, dict, float, float, list[dict]]:
+class Region(NamedTuple):
+    name: str
+    bbox: dict[str, float]
+    origin_lat: float
+    origin_lon: float
+    pins: list[dict[str, Any]]
+
+
+def get_region(name: str | None = None) -> Region:
     """:param name: region key from REGIONS, or None to use SUBGRID_REGION / ACTIVE
-    :return: (name, bbox, origin_lat, origin_lon, pins)
+    :return: the resolved region, as a Region(name, bbox, origin_lat, origin_lon, pins)
     """
     name = name or os.environ.get("SUBGRID_REGION", ACTIVE)
     cfg = REGIONS[name]
     bbox = cfg["bbox"]
     origin_lat = (bbox["lat_min"] + bbox["lat_max"]) / 2
     origin_lon = (bbox["lon_min"] + bbox["lon_max"]) / 2
-    return name, bbox, origin_lat, origin_lon, cfg["pins"]
+    return Region(name, bbox, origin_lat, origin_lon, cfg["pins"])
 
 
 def list_regions() -> list[dict]:

@@ -14,9 +14,12 @@ from region import get_region
 OUT_DIR = Path(__file__).parent / "output"
 OUT_DIR.mkdir(exist_ok=True)
 
-GRIB_URL = "https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.{date}/conus/hrrr.t{hour}z.wrfsfcf00.grib2"
+GRIB_URL = (
+    "https://noaa-hrrr-bdp-pds.s3.amazonaws.com/hrrr.{date}/conus/hrrr.t{hour}z.wrfsfcf00.grib2"
+)
 
-REGION_NAME, BBOX, _, _, _ = get_region()
+_region = get_region()
+REGION_NAME, BBOX = _region.name, _region.bbox
 
 
 def find_byte_range(idx_url: str, field: str) -> tuple[int, int | None]:
@@ -66,7 +69,10 @@ def main() -> None:
     sub_lon = lon[r0:r1, c0:c1]
     sub_elev = elev[r0:r1, c0:c1]
 
-    print(f"subset shape: {sub_elev.shape}, elevation range: {sub_elev.min():.1f}-{sub_elev.max():.1f} m")
+    print(
+        f"subset shape: {sub_elev.shape}, "
+        f"elevation range: {sub_elev.min():.1f}-{sub_elev.max():.1f} m"
+    )
 
     import numpy as np
 
