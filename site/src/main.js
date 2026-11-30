@@ -219,7 +219,9 @@ function buildWindVanes(wind, exaggeration, hourIndex, activeLevels) {
       for (let c = 0; c < width; c++) {
         const uu = u[s][r][c];
         const vv = v[s][r][c];
-        if (uu === null || vv === null) continue;
+        // exactly-calm cells have no direction to point in - a zero-length vector
+        // would make dir.normalize() below produce a NaN quaternion for this instance
+        if (uu === null || vv === null || (uu === 0 && vv === 0)) continue;
         const sceneY = altMeters[s] * exaggeration;
         entries.push({ x: x[c], y: sceneY, z: -y[r], u: uu, v: vv });
       }
@@ -327,6 +329,7 @@ async function main() {
     if (!windMesh) return;
     scene.remove(windMesh);
     windMesh.geometry.dispose();
+    windMesh.material.dispose();
     windMesh = null;
   }
 

@@ -44,7 +44,7 @@ def rotate_grid_to_earth(u_grid: np.ndarray, v_grid: np.ndarray, lon: np.ndarray
         cone = math.sin(math.radians(lat1))  # tangent case - HRRR/RRFS CONUS grids are this
     else:
         cone = math.log(math.cos(math.radians(lat1)) / math.cos(math.radians(lat2))) / math.log(
-            math.tan(math.radians(45 - lat2 / 2)) / math.tan(math.radians(45 - lat1 / 2))
+            math.tan(math.radians(45 + lat2 / 2)) / math.tan(math.radians(45 + lat1 / 2))
         )
 
     diff = lon - lov
