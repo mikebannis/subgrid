@@ -19,8 +19,8 @@ OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 
 
 def main() -> None:
-    region_name, bbox, _, _, _ = get_region()
-    print(f"region: {region_name} {bbox}")
+    region = get_region()
+    print(f"region: {region.name} {region.bbox}")
 
     # ["ref"] requires a route number (I-70, US 6, CO 93, ...) - this is what
     # excludes plain arterial streets that OSM also tags highway=primary
@@ -28,7 +28,7 @@ def main() -> None:
     [out:json][timeout:30];
     (
       way["highway"~"^(motorway|trunk|primary)$"]["ref"]
-        ({bbox["lat_min"]},{bbox["lon_min"]},{bbox["lat_max"]},{bbox["lon_max"]});
+        ({region.bbox["lat_min"]},{region.bbox["lon_min"]},{region.bbox["lat_max"]},{region.bbox["lon_max"]});
     );
     out geom;
     """
